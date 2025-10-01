@@ -15,6 +15,7 @@ cells.append(nbf.v4.new_markdown_cell(
     "## Key Features\n"
     "- **Flexible Table Selection**: Easily switch between different tables to analyze\n"
     "- **Flexible Column Selection**: Choose which columns to analyze\n"
+    "- **Categorical Column Support**: Automatically one-hot encodes categorical features for use in all detection methods\n"
     "- **Scalable Processing**: Handles millions of rows through batch processing\n"
     "- **Multiple Detection Methods**: Statistical, ML-based, and deep learning approaches\n"
     "- **Memory Efficient**: Optimized for large datasets\n"
@@ -266,46 +267,62 @@ print("Adding preprocessing function...")
 
 cells.append(nbf.v4.new_markdown_cell(
     "## 6. Data Preprocessing\n\n"
-    "Clean and normalize data before anomaly detection."
+    "Clean and normalize data before anomaly detection.\n\n"
+    "**Numeric columns**: Scaled using StandardScaler, RobustScaler, or MinMaxScaler\n\n"
+    "**Categorical columns**: One-hot encoded to create binary indicator features\n\n"
+    "One-hot encoding creates a new binary column for each unique category value, allowing ML models to learn from categorical patterns."
 ))
 
-preprocess_code = """def preprocess_data(df, numeric_cols, handle_missing='drop', scaler_type='standard'):
-    df_copy = df[numeric_cols].copy()
+preprocess_code = """def preprocess_data(df, numeric_cols, categorical_cols=None, handle_missing='drop', scaler_type='standard'):
+    df_numeric = df[numeric_cols].copy()
     
-    df_copy.replace([np.inf, -np.inf], np.nan, inplace=True)
+    df_numeric.replace([np.inf, -np.inf], np.nan, inplace=True)
     
-    initial_rows = len(df_copy)
+    initial_rows = len(df_numeric)
     
     if handle_missing == 'drop':
-        df_copy.dropna(inplace=True)
+        df_numeric.dropna(inplace=True)
     elif handle_missing == 'mean':
-        df_copy.fillna(df_copy.mean(), inplace=True)
+        df_numeric.fillna(df_numeric.mean(), inplace=True)
     elif handle_missing == 'median':
-        df_copy.fillna(df_copy.median(), inplace=True)
+        df_numeric.fillna(df_numeric.median(), inplace=True)
     elif handle_missing == 'zero':
-        df_copy.fillna(0, inplace=True)
+        df_numeric.fillna(0, inplace=True)
     
-    rows_after = len(df_copy)
+    rows_after = len(df_numeric)
     if initial_rows != rows_after:
         print(f"Removed {initial_rows - rows_after:,} rows with missing values")
     
     scaler = None
     if scaler_type == 'standard':
         scaler = StandardScaler()
-        scaled_data = scaler.fit_transform(df_copy)
+        scaled_data = scaler.fit_transform(df_numeric)
     elif scaler_type == 'robust':
         scaler = RobustScaler()
-        scaled_data = scaler.fit_transform(df_copy)
+        scaled_data = scaler.fit_transform(df_numeric)
     elif scaler_type == 'minmax':
         from sklearn.preprocessing import MinMaxScaler
         scaler = MinMaxScaler()
-        scaled_data = scaler.fit_transform(df_copy)
+        scaled_data = scaler.fit_transform(df_numeric)
     else:
-        scaled_data = df_copy.values
+        scaled_data = df_numeric.values
     
-    processed_df = pd.DataFrame(scaled_data, columns=numeric_cols, index=df_copy.index)
+    processed_df = pd.DataFrame(scaled_data, columns=numeric_cols, index=df_numeric.index)
+    feature_columns = list(numeric_cols)
     
-    return processed_df, scaler
+    if categorical_cols:
+        df_categorical = df.loc[processed_df.index, categorical_cols].copy()
+        
+        df_encoded = pd.get_dummies(df_categorical, columns=categorical_cols, 
+                                    prefix=categorical_cols, prefix_sep='_', 
+                                    drop_first=False, dtype=int)
+        
+        print(f"One-hot encoded {len(categorical_cols)} categorical columns into {len(df_encoded.columns)} features")
+        
+        processed_df = pd.concat([processed_df, df_encoded], axis=1)
+        feature_columns = list(processed_df.columns)
+    
+    return processed_df, scaler, feature_columns
 
 print("Preprocessing function defined.")"""
 
@@ -596,14 +613,16 @@ cells.append(nbf.v4.new_code_cell(load_data_code))
 
 cells.append(nbf.v4.new_markdown_cell("### 9.2 Preprocess Data"))
 
-preprocess_example = """processed_data, scaler = preprocess_data(
+preprocess_example = """processed_data, scaler, feature_columns = preprocess_data(
     full_data, 
-    NUMERIC_COLUMNS, 
+    NUMERIC_COLUMNS,
+    CATEGORICAL_COLUMNS,
     handle_missing='drop',
     scaler_type='robust'
 )
 
-print(f"Processed data shape: {processed_data.shape}")"""
+print(f"Processed data shape: {processed_data.shape}")
+print(f"Total features (numeric + encoded categorical): {len(feature_columns)}")"""
 
 cells.append(nbf.v4.new_code_cell(preprocess_example))
 
@@ -611,7 +630,7 @@ cells.append(nbf.v4.new_markdown_cell("### 9.3 Statistical Methods"))
 
 zscore_example = """zscore_anomalies = detect_statistical_anomalies(
     processed_data, 
-    NUMERIC_COLUMNS, 
+    feature_columns, 
     method='zscore', 
     threshold=3
 )
@@ -624,7 +643,7 @@ cells.append(nbf.v4.new_code_cell(zscore_example))
 
 iqr_example = """iqr_anomalies = detect_statistical_anomalies(
     processed_data, 
-    NUMERIC_COLUMNS, 
+    feature_columns, 
     method='iqr', 
     threshold=1.5
 )
@@ -639,7 +658,7 @@ cells.append(nbf.v4.new_markdown_cell("### 9.4 Isolation Forest"))
 
 if_example = """if_labels, if_scores, if_model = detect_isolation_forest_anomalies(
     processed_data,
-    NUMERIC_COLUMNS,
+    feature_columns,
     contamination=0.01,
     n_estimators=100
 )
@@ -650,15 +669,17 @@ plot_anomaly_distribution(if_labels, if_scores, title="Isolation Forest")"""
 
 cells.append(nbf.v4.new_code_cell(if_example))
 
-if_pca = """plot_pca_anomalies(processed_data, NUMERIC_COLUMNS, if_labels, 
+if_pca = """plot_pca_anomalies(processed_data, feature_columns, if_labels, 
                   title="Isolation Forest Anomalies (PCA Visualization)")"""
 
 cells.append(nbf.v4.new_code_cell(if_pca))
 
 cells.append(nbf.v4.new_markdown_cell("### 9.5 Autoencoder (Deep Learning)"))
 
-ae_build = """input_dim = len(NUMERIC_COLUMNS)
+ae_build = """input_dim = len(feature_columns)
 print(f"Building autoencoder with input dimension: {input_dim}")
+print(f"  - Numeric features: {len(NUMERIC_COLUMNS)}")
+print(f"  - Encoded categorical features: {input_dim - len(NUMERIC_COLUMNS)}")
 
 autoencoder = build_autoencoder(
     input_dim=input_dim,
@@ -698,10 +719,31 @@ plot_anomaly_distribution(ae_anomalies, ae_errors, title="Autoencoder Anomaly De
 
 cells.append(nbf.v4.new_code_cell(ae_detect))
 
-ae_pca = """plot_pca_anomalies(processed_data, NUMERIC_COLUMNS, ae_anomalies,
+ae_pca = """plot_pca_anomalies(processed_data, feature_columns, ae_anomalies,
                   title="Autoencoder Anomalies (PCA Visualization)")"""
 
 cells.append(nbf.v4.new_code_cell(ae_pca))
+
+cells.append(nbf.v4.new_markdown_cell("### 9.6 DBSCAN (Density-Based Clustering)"))
+
+dbscan_example = """cluster_labels, dbscan_anomalies = detect_dbscan_anomalies(
+    processed_data,
+    feature_columns,
+    eps=0.5,
+    min_samples=5
+)
+
+print(f"DBSCAN anomalies: {dbscan_anomalies.sum():,} ({dbscan_anomalies.sum()/len(dbscan_anomalies)*100:.2f}%)")
+print(f"Number of clusters found: {len(set(cluster_labels)) - (1 if -1 in cluster_labels else 0)}")
+
+plot_anomaly_distribution(dbscan_anomalies, title="DBSCAN Anomaly Detection")"""
+
+cells.append(nbf.v4.new_code_cell(dbscan_example))
+
+dbscan_pca = """plot_pca_anomalies(processed_data, feature_columns, dbscan_anomalies,
+                  title="DBSCAN Anomalies (PCA Visualization)")"""
+
+cells.append(nbf.v4.new_code_cell(dbscan_pca))
 
 print("Adding result export and analysis...")
 
@@ -718,12 +760,14 @@ results_df['isolation_forest_anomaly'] = if_labels == -1
 results_df['isolation_forest_score'] = if_scores
 results_df['autoencoder_anomaly'] = ae_anomalies
 results_df['autoencoder_error'] = ae_errors
+results_df['dbscan_anomaly'] = dbscan_anomalies
 
 results_df['anomaly_count'] = (
     results_df['zscore_anomaly'].astype(int) +
     results_df['iqr_anomaly'].astype(int) +
     results_df['isolation_forest_anomaly'].astype(int) +
-    results_df['autoencoder_anomaly'].astype(int)
+    results_df['autoencoder_anomaly'].astype(int) +
+    results_df['dbscan_anomaly'].astype(int)
 )
 
 results_df['is_anomaly'] = results_df['anomaly_count'] >= 2
@@ -749,12 +793,12 @@ print("Top 20 Most Severe Anomalies:")
 print("="*80)
 for idx, row in top_anomalies.iterrows():
     print(f"\\nRecord: {row[ID_COLUMNS].to_dict() if ID_COLUMNS else idx}")
-    print(f"Flagged by {row['anomaly_count']}/4 methods")
+    print(f"Flagged by {row['anomaly_count']}/5 methods")
     print(f"Isolation Forest Score: {row['isolation_forest_score']:.4f}")
     print(f"Autoencoder Error: {row['autoencoder_error']:.4f}")
     if CATEGORICAL_COLUMNS:
         print(f"Categories: {row[CATEGORICAL_COLUMNS].to_dict()}")
-    print(f"Values: {row[NUMERIC_COLUMNS].to_dict()}")
+    print(f"Numeric Values: {row[NUMERIC_COLUMNS].to_dict()}")
     print("-"*80)"""
 
 cells.append(nbf.v4.new_code_cell(top_anomalies_code))
@@ -788,7 +832,7 @@ cells.append(nbf.v4.new_markdown_cell(
     "### Recommendations for FR 2052a Compliance\n\n"
     "1. **Multi-Method Approach**: Use consensus from multiple methods\n"
     "   - Flag records detected by 2+ methods as high priority\n"
-    "   - Records flagged by all methods warrant immediate investigation\n\n"
+    "   - Records flagged by 3+ methods warrant immediate investigation\n\n"
     "2. **Threshold Tuning**:\n"
     "   - Start with conservative thresholds (Z-score=3, contamination=0.01)\n"
     "   - Adjust based on investigation capacity and false positive rate\n\n"
